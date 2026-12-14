@@ -1,0 +1,54 @@
+# Spec Kit Gate: a pull request that changes code must carry its Spec Kit records.
+# Rules and exemptions: .github/scripts/spec_kit_gate.py and the Spec Kit section of CLAUDE.md.
+#
+# Why pull_request_target: GitHub runs this file as it is on the default branch, and
+# the job fetches the script from the default branch too, whatever base the pull
+# request targets. So a pull request cannot edit its own gate, and a pull request
+# into an older or side branch cannot pick an older or weaker script. Nothing from
+# the pull request is checked out, installed or run: the script only calls the
+# GitHub API. Keep it that way.
+name: Spec Kit Gate
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: spec-kit-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # This job name is the required status check in branch protection. Keep it stable.
+    name: Spec Kit Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # Head commit of the event that started this run; the override counts only for it.
+      EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # Pull requests created before this instant (UTC) pass without records, so work
+      # that was already open when the gate arrived is not blocked. Pull requests
+      # created at or after it must satisfy the rules.
+      GRANDFATHER_BEFORE: '2026-12-14T06:04:41Z'
+      # Same-repo head branches whose pull requests pass as promotions (comma separated).
+      PROMOTION_BRANCHES: ''
+      # Honoured only when the repository owner applied it after the latest push.
+      OVERRIDE_LABEL: spec-kit-override
+    steps:
+      - name: Fetch the gate script from the default branch
+        run: |
+          echo "Gate script ref: ${DEFAULT_BRANCH}"
+          gh api -X GET "repos/${GITHUB_REPOSITORY}/contents/.github/scripts/spec_kit_gate.py" \
+            -f ref="${DEFAULT_BRANCH}" -H 'Accept: application/vnd.github.raw' \
+            > "${RUNNER_TEMP}/spec_kit_gate.py"
+
+      - name: Check Spec Kit records
+        run: python3 -I "${RUNNER_TEMP}/spec_kit_gate.py"
